@@ -28,13 +28,14 @@ GET /api/health health-check
 <delete_todo>точный текст</delete_todo> — удалить (с подтверждением на клиенте)
 
 Сервер парсит теги в `actions`, клиент исполняет через todos-эндпоинты.
-Провайдер задаётся через env, по умолчанию — бесплатный OpenAI-совместимый эндпоинт.
+Провайдер — Mistral (OpenAI-совместимый API): ключ в `AI_API_KEY`,
+эндпоинт/модель можно переопределить через `AI_BASE_URL` / `AI_MODEL`.
 
 ## Запуск
 
 npm install
 
-# .env: DATABASE_URL, JWT_SECRET
+# .env: DATABASE_URL, JWT_SECRET, AI_API_KEY
 
 # AI_BASE_URL, AI_MODEL (опционально)
 

@@ -11,8 +11,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const AI_URL = process.env.AI_BASE_URL ?? "https://hermes.ai.unturf.com/v1";
-const AI_MODEL = process.env.AI_MODEL ?? "turboderp/Qwen3.8-27B-exl3";
+const AI_URL = process.env.AI_BASE_URL ?? "https://api.mistral.ai/v1";
+const AI_MODEL = process.env.AI_MODEL ?? "mistral-small-latest";
+const AI_KEY = process.env.AI_API_KEY ?? "";
 
 const aiHits = new Map<string, { n: number; t: number }>();
 function aiLimit(req: Request, res: Response, next: NextFunction) {
@@ -39,7 +40,11 @@ app.post(
   asyncHandler(async (req, res) => {
     const { email, name, password } = req.body;
 
-    if (!email || !password || !name || password.length < 8) {
+    const emailOk =
+      typeof email === "string" &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
+    if (!emailOk || !password || !name || password.length < 8) {
       res.status(400).json({
         message: "почта, имя, пароль обязательны. Пароль минимум 8 символов",
       });
@@ -88,7 +93,7 @@ app.post(
     }
 
     const user = await prisma.server_users.findUnique({
-      where: { email },
+      where: { email: String(email) },
     });
     if (!user) {
       res.status(401).json({ message: "Неверный email или пароль" });
@@ -137,7 +142,7 @@ app.get(
   asyncHandler(async (req, res) => {
     const todos = await prisma.todos.findMany({
       where: { user_id: req.userId! },
-      orderBy: { created_at: "desc" },
+      orderBy: [{ position: "asc" }, { created_at: "desc" }],
     });
     res.json(todos);
   }),
@@ -159,6 +164,7 @@ app.post(
         text: text.trim(),
         completed: false,
         user_id: req.userId!,
+        position: 0,
       },
     });
 
@@ -169,7 +175,7 @@ app.post(
 app.patch(
   "/api/todos/:id",
   asyncHandler(async (req, res) => {
-    const { text, completed } = req.body;
+    const { text, completed, position } = req.body;
 
     if (text !== undefined) {
       if (typeof text !== "string" || !text.trim()) {
@@ -211,6 +217,26 @@ app.patch(
       return;
     }
 
+    if (position !== undefined) {
+      if (!Number.isInteger(position) || position < 0) {
+        res.status(400).json({ message: "position должен быть целым числом" });
+        return;
+      }
+      const result = await prisma.todos.updateMany({
+        where: { id: req.params.id, user_id: req.userId! },
+        data: { position },
+      });
+      if (result.count === 0) {
+        res.status(404).json({ message: "Задача не найдена" });
+        return;
+      }
+      const updated = await prisma.todos.findUnique({
+        where: { id: req.params.id },
+      });
+      res.json(updated);
+      return;
+    }
+
     res.status(400).json({ message: "нечего обновлять" });
   }),
 );
@@ -238,9 +264,10 @@ app.delete(
   "/api/auth/me",
   auth,
   asyncHandler(async (req, res) => {
-    await prisma.server_users.delete({
-      where: { id: req.userId! },
-    });
+    await prisma.$transaction([
+      prisma.todos.deleteMany({ where: { user_id: req.userId! } }),
+      prisma.server_users.delete({ where: { id: req.userId! } }),
+    ]);
     res.status(204).end();
   }),
 );
@@ -253,6 +280,10 @@ app.post(
     const { messages } = req.body;
     if (!Array.isArray(messages) || messages.length === 0) {
       res.status(400).json({ message: "messages обязателен" });
+      return;
+    }
+    if (!AI_KEY) {
+      res.status(503).json({ message: "AI не настроен: задайте AI_API_KEY" });
       return;
     }
 
@@ -301,7 +332,10 @@ app.post(
 
       const r = await fetch(`${AI_URL}/chat/completions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${AI_KEY}`,
+        },
         body: JSON.stringify({
           model: AI_MODEL,
           messages: history,
