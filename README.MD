@@ -1,42 +1,56 @@
 # todo-server
 
-REST API для [react-todo](https://romakezik-todo.netlify.app).
+REST API для [«Список дел»](https://romakezik-todo.netlify.app) — клиентской части на React.
 
-## Стек
+Express 5 + TypeScript, Prisma 7 + PostgreSQL через `@prisma/adapter-pg`, JWT + bcrypt.
 
-Node.js + Express 5 + TypeScript · Prisma 7 · PostgreSQL · JWT + bcrypt · AI-прокси
+## Эндпоинты
 
-## API
+| Метод  | Путь               | Описание                                              |
+| ------ | ------------------ | ----------------------------------------------------- |
+| POST   | /api/auth/register | email, имя, пароль от 8 символов; пароль — bcrypt     |
+| POST   | /api/auth/login    | вход, в ответе JWT                                    |
+| GET    | /api/auth/me       | текущий пользователь                                  |
+| DELETE | /api/auth/me       | аккаунт вместе с задачами, одной транзакцией          |
+| GET    | /api/todos         | список, сортировка по position, затем по дате         |
+| POST   | /api/todos         | создание задачи                                       |
+| PATCH  | /api/todos/:id     | одно из полей: text, completed, position (целое >= 0) |
+| DELETE | /api/todos/:id     | удаление задачи                                       |
+| POST   | /api/ai/chat       | AI-ассистент, лимит 20 запросов/мин на пользователя   |
+| GET    | /api/health        | проверка сервиса                                      |
 
-POST /api/auth/register регистрация, bcrypt, токен
-POST /api/auth/login вход, токен
-GET /api/auth/me текущий юзер
-DELETE /api/auth/me удаление аккаунта с данными
-GET/POST /api/todos список / создание
-PATCH/DELETE /api/todos/:id изменение / удаление
-POST /api/ai/chat AI-ассистент, rate limit 20/мин
-GET /api/health health-check
+Всё, кроме register, login и health, требует `Authorization: Bearer <token>`.
+Запросы задач фильтруются по `user_id` из токена, записи чужих аккаунтов защищены.
 
-`/api/todos` и `/api/ai/chat` требуют `Authorization: Bearer <token>`.
+## AI-ассистент
 
-## AI
+Сервер работает с любой OpenAI-совместимой моделью, провайдер задаётся переменными окружения. В system-промпт каждого запроса подставляется текущий список задач пользователя (до 50), в диалог передаются последние 20 сообщений.
 
-Модель получает задачи юзера в system-промпте и возвращает ответ с тегами:
+Модель отвечает тегами:
 
-<add_todo>текст</add_todo> — добавить задачу
-<complete_todo>точный текст</complete_todo> — отметить
-<delete_todo>точный текст</delete_todo> — удалить (с подтверждением на клиенте)
+- `<add_todo>новая задача</add_todo>`
+- `<complete_todo>точный текст задачи</complete_todo>`
+- `<delete_todo>точный текст задачи</delete_todo>`
 
-Сервер парсит теги в `actions`, клиент исполняет через todos-эндпоинты.
-Провайдер — Mistral (OpenAI-совместимый API): ключ в `AI_API_KEY`,
-эндпоинт/модель можно переопределить через `AI_BASE_URL` / `AI_MODEL`.
+Сервер вырезает теги и возвращает `{ reply, actions }` — чистый текст ответа и массив действий. Клиент исполняет их через обычные todos-эндпоинты. Формат — «один тег = одна задача»; если модель записывает несколько задач в один тег, парсер режет их по строкам и чистит нумерацию, маркеры списков и кавычки. Не более 10 действий на ответ, таймаут обращения к модели — 30 секунд.
+
+## Env
+
+Пример в `.env.example`.
+
+| Переменная   | Обязательна | По умолчанию              | Описание                                                              |
+| ------------ | ----------- | ------------------------- | --------------------------------------------------------------------- |
+| DATABASE_URL | да          | —                         | строка подключения PostgreSQL                                         |
+| JWT_SECRET   | да          | —                         | подпись токенов; без неё сервер не стартует                           |
+| AI_API_KEY   | нет         | —                         | ключ модели; без него `/api/ai/chat` отвечает 503, остальное работает |
+| AI_BASE_URL  | нет         | https://api.mistral.ai/v1 | любой OpenAI-совместимый API                                          |
+| AI_MODEL     | нет         | mistral-small-latest      | имя модели                                                            |
+| PORT         | нет         | 3000                      | порт                                                                  |
 
 ## Запуск
 
+```bash
 npm install
-
-# .env: DATABASE_URL, JWT_SECRET, AI_API_KEY
-
-# AI_BASE_URL, AI_MODEL (опционально)
-
+npx prisma db push
 npm run dev
+```
